@@ -15,12 +15,17 @@ import { downloadTwitter } from './apps/twitter';
 
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
-// Map of URL hashes for "ask" mode callbacks
-const askPendingUrls = new Map<string, string>();
+// Map of URL hashes for "ask" mode callbacks (bounded with TTL)
+const askPendingUrls = new Map<string, { url: string; ts: number }>();
+const PENDING_URL_TTL_MS = 15 * 60 * 1000;
 
 function getAskUrlHash(url: string): string {
+  const now = Date.now();
+  for (const [k, v] of askPendingUrls) {
+    if (now - v.ts > PENDING_URL_TTL_MS) askPendingUrls.delete(k);
+  }
   const hash = crypto.createHash('md5').update(url).digest('hex').substring(0, 10);
-  askPendingUrls.set(hash, url);
+  askPendingUrls.set(hash, { url, ts: now });
   return hash;
 }
 
@@ -138,7 +143,7 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
       const hash = getAskUrlHash(cleanUrl);
       const btnVideo = await t(userId, 'mode_video');
       const btnAudio = await t(userId, 'mode_audio');
-      await ctx.reply(await t(userId, 'ask_format'), {
+      await ctx.reply(await t(userId, 'ask_prompt'), {
         reply_markup: {
           inline_keyboard: [
             [
@@ -169,9 +174,10 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
   }
 
   console.debug('[handleDownload] Cache MISS. Proceeding with active download pipeline.');
-  const format = 'mp3';
+  const format = settings.format || 'mp3';
   const outputDir = settings.outputDir || 'downloads';
   const audioQuality = settings.audio_quality || 'high';
+  const videoQuality = settings.video_quality || '720';
 
   const processingText = await t(userId, 'processing');
   const initialStatusText = `${processingText} ${SPINNER[0]}`;
@@ -181,8 +187,13 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
   let spinnerIdx = 0;
   let lastProgressText = '';
   let lastEditedText = initialStatusText;
+  let lastEditAt = 0;
+  let editInFlight = false;
 
   const updateStatus = async () => {
+    const now = Date.now();
+    if (editInFlight || now - lastEditAt < 1000) return;
+
     const showDebug = settings.show_debug !== false;
     const textToShow = (showDebug && lastProgressText)
       ? `${processingText} ${SPINNER[spinnerIdx]}\n${lastProgressText}`
@@ -190,9 +201,13 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
 
     if (textToShow !== lastEditedText) {
       lastEditedText = textToShow;
+      lastEditAt = now;
+      editInFlight = true;
       try {
         await ctx.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, textToShow);
-      } catch (e) {}
+      } catch (e) {} finally {
+        editInFlight = false;
+      }
     }
   };
 
@@ -204,7 +219,7 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
   const animInterval = setInterval(() => {
     spinnerIdx = (spinnerIdx + 1) % SPINNER.length;
     updateStatus();
-  }, 400);
+  }, 1200);
 
   try {
     const matchedApp = findAppForUrl(cleanUrl);
@@ -334,6 +349,7 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
         downloadedFilePath = await downloadVideo({
           url: cleanUrl,
           outputDir,
+          videoQuality,
           onProgress
         });
       } catch (xErr: any) {
@@ -364,7 +380,7 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
           if (photoResult.imagePaths.length === 1) {
             await sendToUser(ctx, photoResult.imagePaths[0], cleanUrl, {
               fileName: path.basename(photoResult.imagePaths[0])
-            }, settings, 'video');
+            }, settings, 'photo');
           } else {
             await sendAlbumToUser(ctx, photoResult.imagePaths, cleanUrl, undefined, settings);
           }
@@ -379,6 +395,7 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
       let downloadedFilePath = await downloadVideo({
         url: cleanUrl,
         outputDir,
+        videoQuality,
         onProgress
       });
 
@@ -422,7 +439,8 @@ export async function handleAskCallback(ctx: Context) {
   const parts = data.split('_');
   const mode = parts[1] as 'video' | 'audio';
   const hash = parts[2];
-  const cleanUrl = askPendingUrls.get(hash);
+  const entry = askPendingUrls.get(hash);
+  const cleanUrl = entry?.url;
 
   try {
     await ctx.answerCbQuery();

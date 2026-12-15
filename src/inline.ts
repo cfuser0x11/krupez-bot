@@ -12,17 +12,36 @@ import { findAppForUrl } from './apps';
 import { getUserSettings, getPlatformMode } from './menu';
 import { getUserLang, getText } from './i18n';
 
-// Store in-memory map of short hash -> full URL for pending inline downloads
-const pendingUrls = new Map<string, string>();
+// Store in-memory map of short hash -> full URL for pending inline downloads (bounded with TTL)
+const pendingUrls = new Map<string, { url: string; ts: number }>();
+const PENDING_URL_TTL_MS = 15 * 60 * 1000;
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 export function getUrlHash(url: string): string {
+  const now = Date.now();
+  for (const [k, v] of pendingUrls) {
+    if (now - v.ts > PENDING_URL_TTL_MS) pendingUrls.delete(k);
+  }
   const hash = crypto.createHash('md5').update(url).digest('hex').substring(0, 12);
-  pendingUrls.set(hash, url);
+  pendingUrls.set(hash, { url, ts: now });
   return hash;
 }
 
 export function getUrlFromHash(hash: string): string | undefined {
-  return pendingUrls.get(hash);
+  const entry = pendingUrls.get(hash);
+  if (!entry) return undefined;
+  if (Date.now() - entry.ts > PENDING_URL_TTL_MS) {
+    pendingUrls.delete(hash);
+    return undefined;
+  }
+  return entry.url;
 }
 
 /** Detect what kind of inline result type a local file path should map to */
@@ -102,7 +121,8 @@ export async function handleInlineQuery(ctx: Context) {
     }
 
     const hash = getUrlHash(cleanUrl);
-    const userCaption = buildUserCaption(cleanUrl, settings);
+    const userCaption = buildUserCaption(cleanUrl, settings, ctx.botInfo?.username);
+    const safeUrl = escapeHtml(cleanUrl);
     const inlineResults: any[] = [];
 
     const isSpotify = cleanUrl.includes('spotify.com');
@@ -161,7 +181,7 @@ export async function handleInlineQuery(ctx: Context) {
           id: `dl_video_${hash}`,
           title: getText(lang, 'inline_title_video'),
           description: cleanUrl,
-          input_message_content: { message_text: getText(lang, 'inline_downloading_video', { url: cleanUrl }), parse_mode: 'HTML' },
+          input_message_content: { message_text: getText(lang, 'inline_downloading_video', { url: safeUrl }), parse_mode: 'HTML' },
           reply_markup: {
             inline_keyboard: [[{ text: `${getText(lang, 'processing')}...`, callback_data: `inlinedl_${hash}` }]]
           }
@@ -174,7 +194,7 @@ export async function handleInlineQuery(ctx: Context) {
           id: `dl_audio_${hash}`,
           title: getText(lang, 'inline_title_audio'),
           description: cleanUrl,
-          input_message_content: { message_text: getText(lang, 'inline_downloading_audio', { url: cleanUrl }), parse_mode: 'HTML' },
+          input_message_content: { message_text: getText(lang, 'inline_downloading_audio', { url: safeUrl }), parse_mode: 'HTML' },
           reply_markup: {
             inline_keyboard: [[{ text: `${getText(lang, 'processing')}...`, callback_data: `inlinedl_${hash}` }]]
           }
@@ -236,20 +256,30 @@ export async function handleChosenInlineResult(ctx: Context) {
   const mode = userId && platform !== 'other' ? await getPlatformMode(userId, platform) : 'video';
   const targetType: 'video' | 'audio' = isExplicitAudio ? 'audio' : (isExplicitVideo ? 'video' : (mode === 'audio' ? 'audio' : 'video'));
 
-  const userCaption = buildUserCaption(cleanUrl, settings);
+  const userCaption = buildUserCaption(cleanUrl, settings, ctx.botInfo?.username);
+  const botKey = ctx.botInfo?.username?.toLowerCase() || 'default';
 
   const cached = await getCachedItem(cleanUrl);
   if (cached) {
-    if (targetType === 'audio' && cached.audioFileId) {
-      await deliverInlineMedia(ctx, inlineMessageId, userId, cached.audioFileId, 'audio', userCaption, lang, { title: cached.title || undefined, artists: cached.artists || undefined });
+    let audioFileId = getFileIdForBot(cached.audioFileId, botKey);
+    let videoFileId = getFileIdForBot(cached.videoFileId, botKey);
+
+    if (targetType === 'audio' && !audioFileId && cached.audioMessageId) {
+      audioFileId = await importFileIdFromChannel(ctx.telegram, cached.audioMessageId, botKey, 'audio', cleanUrl);
+    } else if (targetType === 'video' && !videoFileId && cached.videoMessageId) {
+      videoFileId = await importFileIdFromChannel(ctx.telegram, cached.videoMessageId, botKey, 'video', cleanUrl);
+    }
+
+    if (targetType === 'audio' && audioFileId) {
+      await deliverInlineMedia(ctx, inlineMessageId, userId, audioFileId, 'audio', userCaption, lang, { title: cached.title || undefined, artists: cached.artists || undefined });
       return;
     }
 
-    if (targetType === 'video' && cached.videoFileId) {
-      const isAlbum = cached.videoFileId.startsWith('{') || cached.videoFileId.startsWith('[');
+    if (targetType === 'video' && videoFileId) {
+      const isAlbum = videoFileId.startsWith('{') || videoFileId.startsWith('[');
       if (inlineMessageId && !isAlbum) {
         const mediaType = detectMediaType(cached.fileName || '');
-        const success = await editInlineToMedia(ctx, inlineMessageId, cached.videoFileId, mediaType, userCaption);
+        const success = await editInlineToMedia(ctx, inlineMessageId, videoFileId, mediaType, userCaption);
         if (success) return;
       }
       const sentFromCache = await trySendFromCache(ctx, cleanUrl, settings, 'video');
@@ -329,8 +359,9 @@ export async function handleChosenInlineResult(ctx: Context) {
           meta = { title: yMeta.title, artists: yMeta.artists, album: yMeta.album || 'Unknown', fileName, thumbPath };
         }
       } else {
-        const userFmt = 'mp3';
-        const dp = await downloadMedia({ url: cleanUrl, format: userFmt, outputDir, quality: 'high' });
+        const userFmt = settings?.format || 'mp3';
+        const userAudioQuality = settings?.audio_quality || 'high';
+        const dp = await downloadMedia({ url: cleanUrl, format: userFmt, outputDir, quality: userAudioQuality });
         if (dp && fs.existsSync(dp)) {
           downloadedFilePath = dp;
           const coverPath = extractCover(dp);
@@ -375,7 +406,7 @@ export async function handleChosenInlineResult(ctx: Context) {
       }
 
       // Generic Video Download (YouTube, Vimeo, etc.)
-      const dlPath = await downloadVideo({ url: cleanUrl, outputDir });
+      const dlPath = await downloadVideo({ url: cleanUrl, outputDir, videoQuality: settings?.video_quality });
       if (!dlPath || !fs.existsSync(dlPath)) throw new Error('Video download failed');
 
       const mediaType = detectMediaType(dlPath);
@@ -386,7 +417,8 @@ export async function handleChosenInlineResult(ctx: Context) {
   } catch (err: any) {
     console.error('[DEBUG handleChosenInlineResult] FAILED:', err);
     if (inlineMessageId) {
-      try { await editInlineToText(ctx, inlineMessageId, getText(lang, 'inline_error', { error: err?.message || 'Download failed' })); } catch {}
+      const safeErr = escapeHtml(err?.message || 'Download failed');
+      try { await editInlineToText(ctx, inlineMessageId, getText(lang, 'inline_error', { error: safeErr })); } catch {}
     }
   }
 }

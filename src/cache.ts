@@ -100,24 +100,32 @@ export async function importFileIdFromChannel(
   return null;
 }
 
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 /**
  * Builds caption for the archive channel: <a href="link">link</a> (no via)
  */
 export function buildChannelCaption(sourceUrl: string): string {
-  return `<a href="${sourceUrl}">link</a>`;
+  return `<a href="${escapeHtml(sourceUrl)}">link</a>`;
 }
 
 /**
  * Builds caption for user delivery based on user system settings (show_link, show_via)
  */
-export function buildUserCaption(sourceUrl: string, settings?: UserSettings): string {
+export function buildUserCaption(sourceUrl: string, settings?: UserSettings, botUsername?: string): string {
   const parts: string[] = [];
   if (settings?.show_link !== false) {
-    parts.push(`<a href="${sourceUrl}">link</a>`);
+    parts.push(`<a href="${escapeHtml(sourceUrl)}">link</a>`);
   }
   if (settings?.show_via !== false) {
-    const usernameClean = (process.env.BOT_USERNAME || 'krupezbot').replace(/^@/, '');
-    parts.push(`<a href="https://t.me/${usernameClean}">via</a>`);
+    const usernameClean = (botUsername || process.env.BOT_USERNAME || 'krupezbot').replace(/^@/, '');
+    parts.push(`<a href="https://t.me/${escapeHtml(usernameClean)}">via</a>`);
   }
   return parts.join(' | ');
 }
@@ -291,7 +299,7 @@ export async function trySendFromCache(
     videoFileId = await importFileIdFromChannel(ctx.telegram, cached.videoMessageId, botKey, 'video', sourceUrl);
   }
 
-  const userCaption = buildUserCaption(sourceUrl, userSettings);
+  const userCaption = buildUserCaption(sourceUrl, userSettings, ctx.botInfo?.username);
   const targetChatId = ctx.chat?.id ?? ctx.from?.id;
   if (!targetChatId) return false;
 
@@ -425,12 +433,17 @@ export async function sendToUser(
   userSettings?: UserSettings,
   mediaType: 'video' | 'audio' | 'photo' = 'video'
 ) {
-  const userCaption = buildUserCaption(sourceUrl, userSettings);
+  const userCaption = buildUserCaption(sourceUrl, userSettings, ctx.botInfo?.username);
   try {
     const sentFromCache = await trySendFromCache(ctx, sourceUrl, userSettings, mediaType);
     if (!sentFromCache) {
-      const { fileId } = await uploadToChannelAndCache(localPath, sourceUrl, meta, mediaType, ctx.telegram);
-      await sendMediaToChat(ctx.chat!.id, fileId, userCaption, meta, mediaType, ctx.telegram);
+      if (getChannelId()) {
+        const { fileId } = await uploadToChannelAndCache(localPath, sourceUrl, meta, mediaType, ctx.telegram);
+        await sendMediaToChat(ctx.chat!.id, fileId, userCaption, meta, mediaType, ctx.telegram);
+      } else {
+        const fileName = meta.fileName || require('path').basename(localPath);
+        await sendMediaToChat(ctx.chat!.id, { source: localPath, filename: fileName }, userCaption, meta, mediaType, ctx.telegram);
+      }
     }
   } finally {
     if (meta?.thumbPath) {
@@ -456,7 +469,7 @@ export async function sendAlbumToUser(
 ) {
   const targetChatId = chatId ?? ctx.chat!.id;
   const botKey = ctx.botInfo?.username?.toLowerCase() || 'default';
-  const userCaption = buildUserCaption(sourceUrl, userSettings);
+  const userCaption = buildUserCaption(sourceUrl, userSettings, ctx.botInfo?.username);
   const channelCaption = buildChannelCaption(sourceUrl);
   const path = require('path');
 

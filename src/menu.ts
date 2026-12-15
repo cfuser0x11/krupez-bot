@@ -208,14 +208,14 @@ export async function showAudioSettingsMenu(ctx: Context) {
   const lang = await getUserLang(userId);
   const settings = await getUserSettings(userId);
 
-  const audioFmt = 'MP3';
+  const audioFmt = (settings.format || 'mp3').toUpperCase();
   const audioQ = (settings.audio_quality || 'high').toUpperCase();
 
   const title = `<b>${getText(lang, 'audio_settings_title')}</b>`;
 
   const keyboard = {
     inline_keyboard: [
-      [{ text: `${getText(lang, 'audio_format_title')} [${audioFmt}]`, callback_data: 'menu_fmt_disabled' }],
+      [{ text: `${getText(lang, 'audio_format_title')} [${audioFmt}]`, callback_data: 'menu_fmt' }],
       [{ text: `${getText(lang, 'audio_quality_title')} [${audioQ}]`, callback_data: 'menu_audio_q' }],
       [{ text: getText(lang, 'back'), callback_data: 'menu_main' }]
     ]

@@ -44,7 +44,15 @@ export interface VideoDownloadOptions {
   outputDir: string;
   /** If set, limits download size (e.g. '44M'). Defaults to 44M to respect Telegram 50MB bot upload limit. */
   maxFileSize?: string;
+  /** Preferred max video height (e.g. '1080', '720', '480'). */
+  videoQuality?: string;
   onProgress?: (status: string) => void;
+}
+
+function mapAudioQuality(quality: string): string {
+  if (quality === 'low') return '9';
+  if (quality === 'medium') return '5';
+  return '0';
 }
 
 export async function downloadMedia(options: DownloadOptions): Promise<string> {
@@ -69,8 +77,10 @@ export async function downloadMedia(options: DownloadOptions): Promise<string> {
     '--embed-thumbnail',
     '-x',
     '--audio-format', format,
+    '--audio-quality', mapAudioQuality(options.quality),
     '--print', 'after_move:filepath',
     '-o', outputPath,
+    '--',
     url
   ];
   console.debug('[downloadMedia] Spawning yt-dlp with args:', args.join(' '));
@@ -233,7 +243,8 @@ export async function downloadVideo(options: VideoDownloadOptions): Promise<stri
   }
 
   const outputPath = path.join(outputDir, '%(title)s.%(ext)s');
-  const formatFilter = `bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[acodec^=mp4a]/bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[filesize_approx<=${maxFileSize}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[filesize<=${maxFileSize}][ext=mp4]+bestaudio[ext=m4a]/best[filesize_approx<=${maxFileSize}][ext=mp4]/best[ext=mp4]/bv*+ba/best`;
+  const heightLimit = options.videoQuality && /^\d+$/.test(options.videoQuality) ? `[height<=${options.videoQuality}]` : '';
+  const formatFilter = `bestvideo${heightLimit}[vcodec^=avc1][ext=mp4]+bestaudio[acodec^=mp4a]/bestvideo${heightLimit}[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo${heightLimit}[filesize_approx<=${maxFileSize}][ext=mp4]+bestaudio[ext=m4a]/bestvideo${heightLimit}[filesize<=${maxFileSize}][ext=mp4]+bestaudio[ext=m4a]/best${heightLimit}[filesize_approx<=${maxFileSize}][ext=mp4]/best${heightLimit}[ext=mp4]/bv*${heightLimit}+ba/best`;
   const args = [
     '--js-runtimes', 'node',
     '--newline',
@@ -246,6 +257,7 @@ export async function downloadVideo(options: VideoDownloadOptions): Promise<stri
     '--merge-output-format', 'mp4',
     '--print', 'after_move:filepath',
     '-o', outputPath,
+    '--',
     url
   ];
   console.debug('[downloadVideo] Spawning yt-dlp with args:', args.join(' '));
@@ -391,7 +403,7 @@ export function cleanupMediaFiles(filePath: string) {
       if (
         file.startsWith('.thumb_') ||
         file.startsWith('.cover_') ||
-        (baseName && (file.startsWith(baseName) || file.includes(baseName)))
+        (baseName && (file === `${baseName}${ext}` || file.startsWith(`${baseName}.`)))
       ) {
         try {
           if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {

@@ -206,8 +206,8 @@ for (const b of bots) {
     const currentMsgId = ctx.message.message_id;
 
     if (chatId && currentMsgId) {
-      const minMsgId = Math.max(1, currentMsgId - 500);
-      const maxMsgId = currentMsgId + 200;
+      const minMsgId = Math.max(1, currentMsgId - 100);
+      const maxMsgId = currentMsgId + 20;
       const allIds: number[] = [];
 
       // Add message IDs after command (newer messages)
@@ -220,16 +220,10 @@ for (const b of bots) {
       }
 
       const chunkSize = 100;
-      const batchPromises: Promise<any>[] = [];
       for (let i = 0; i < allIds.length; i += chunkSize) {
         const chunk = allIds.slice(i, i + chunkSize);
-        batchPromises.push(
-          (ctx.telegram as any).deleteMessages(chatId, chunk).catch(async () => {
-            await Promise.all(chunk.map(id => ctx.telegram.deleteMessage(chatId, id).catch(() => {})));
-          })
-        );
+        await (ctx.telegram as any).deleteMessages(chatId, chunk).catch(() => {});
       }
-      await Promise.all(batchPromises);
     }
   });
 
@@ -237,8 +231,11 @@ for (const b of bots) {
   b.command(['download', 'd', 'ddd'], async (ctx) => {
     const url = extractUrlFromCtx(ctx);
     if (url) {
-      const isExplicitAudio = ctx.message.text.startsWith('/d ');
-      const isExplicitVideo = ctx.message.text.startsWith('/ddd ');
+      const text = ctx.message.text.trim();
+      const cmdMatch = text.match(/^\/(download|d|ddd)(?:@\w+)?(?:\s+|$)/i);
+      const cmd = cmdMatch ? cmdMatch[1].toLowerCase() : '';
+      const isExplicitAudio = cmd === 'd';
+      const isExplicitVideo = cmd === 'ddd';
       const requestedMode = isExplicitAudio ? 'audio' : (isExplicitVideo ? 'video' : undefined);
       await handleDownload(ctx, url, requestedMode);
     } else {
@@ -329,8 +326,8 @@ for (const b of bots) {
     const currentMsgId = ctx.callbackQuery && 'message' in ctx.callbackQuery ? ctx.callbackQuery.message?.message_id : undefined;
 
     if (chatId && currentMsgId) {
-      const minMsgId = Math.max(1, currentMsgId - 500);
-      const maxMsgId = currentMsgId + 200;
+      const minMsgId = Math.max(1, currentMsgId - 100);
+      const maxMsgId = currentMsgId + 20;
       const allIds: number[] = [];
 
       for (let msgId = currentMsgId + 1; msgId <= maxMsgId; msgId++) {
@@ -341,16 +338,10 @@ for (const b of bots) {
       }
 
       const chunkSize = 100;
-      const batchPromises: Promise<any>[] = [];
       for (let i = 0; i < allIds.length; i += chunkSize) {
         const chunk = allIds.slice(i, i + chunkSize);
-        batchPromises.push(
-          (ctx.telegram as any).deleteMessages(chatId, chunk).catch(async () => {
-            await Promise.all(chunk.map(id => ctx.telegram.deleteMessage(chatId, id).catch(() => {})));
-          })
-        );
+        await (ctx.telegram as any).deleteMessages(chatId, chunk).catch(() => {});
       }
-      await Promise.all(batchPromises);
     }
 
     const lang = await getUserLang(ctx.from!.id);
