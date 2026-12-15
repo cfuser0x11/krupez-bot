@@ -1,5 +1,7 @@
 # Krupez Bot (`krupez-bot`)
 
+[![CI](https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml)
+
 **Krupez Bot** is a high-speed, multi-instance Telegram bot daemon designed for downloading videos, audio tracks, photos, and media slideshows from YouTube, TikTok, Instagram, Twitter/X, Spotify, Yandex Music, VK, and 20+ other platforms.
 
 Built with **Node.js**, **TypeScript**, **Telegraf**, **Prisma ORM** (SQLite), **yt-dlp**, and **FFmpeg**.
