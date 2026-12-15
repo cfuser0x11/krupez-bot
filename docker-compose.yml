@@ -1,0 +1,12 @@
+services:
+  krupez-bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: krupez-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./prisma:/app/prisma
+      - ./downloads:/app/downloads

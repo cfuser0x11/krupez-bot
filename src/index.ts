@@ -25,6 +25,11 @@ import { getUserLang, getText, t } from './i18n';
 import { handleInlineQuery, handleChosenInlineResult, handleInlineDownloadCallback } from './inline';
 import { cleanStaleTempFiles } from './engine';
 import { initLogger, getLogLevel } from './logger';
+import { prisma } from './db';
+import { YTDLP_PATH, FFMPEG_PATH } from './engine';
+import { getChannelId } from './cache';
+import * as fs from 'fs';
+import { execFileSync } from 'child_process';
 
 dotenv.config();
 initLogger();
@@ -470,28 +475,81 @@ for (const b of bots) {
 // Clean stale temp files on startup
 cleanStaleTempFiles('downloads');
 
-// Start all bots
-Promise.all(
-  bots.map(async (b, i) => {
-    let username = '';
-    try {
-      const me = await b.telegram.getMe();
-      username = me.username ? `@${me.username}` : '';
-    } catch {}
-    console.log(`Bot #${i} ${username ? `(${username}) ` : ''}started successfully and is ready!`);
+async function runPreflightChecks() {
+  console.log('[PREFLIGHT] Running startup checks...');
 
-    return b.launch({
-      allowedUpdates: [
-        'message',
-        'edited_message',
-        'channel_post',
-        'edited_channel_post',
-        'callback_query',
-        'inline_query',
-        'chosen_inline_result'
-      ]
-    });
-  })
+  // 1. Check downloads directory
+  if (!fs.existsSync('downloads')) {
+    fs.mkdirSync('downloads', { recursive: true });
+  }
+
+  // 2. Check yt-dlp binary
+  try {
+    const ytdlpVer = execFileSync(YTDLP_PATH, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    console.log(`[PREFLIGHT] yt-dlp OK (v${ytdlpVer})`);
+  } catch {
+    console.error(`[PREFLIGHT] yt-dlp NOT FOUND or not executable at: ${YTDLP_PATH}`);
+  }
+
+  // 3. Check ffmpeg & ffprobe
+  try {
+    execFileSync(FFMPEG_PATH, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    console.log(`[PREFLIGHT] ffmpeg OK (${FFMPEG_PATH})`);
+  } catch {
+    console.error(`[PREFLIGHT] ffmpeg NOT FOUND at: ${FFMPEG_PATH}`);
+  }
+
+  try {
+    execFileSync('ffprobe', ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    console.log('[PREFLIGHT] ffprobe OK');
+  } catch {
+    console.warn('[PREFLIGHT] ffprobe not found in PATH — video metadata & >44MB compression will be disabled');
+  }
+
+  // 4. Check Archive Channel ID
+  const channelId = getChannelId();
+  if (!channelId) {
+    console.warn('[PREFLIGHT] CHANNEL_ID is not set — cross-bot cache channel disabled, falling back to direct send');
+  } else {
+    console.log(`[PREFLIGHT] Archive CHANNEL_ID configured: ${channelId}`);
+  }
+
+  // 5. Check Prisma / SQLite database connectivity and schema
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    await prisma.user.count();
+    await prisma.cache.count();
+    console.log('[PREFLIGHT] Database OK (SQLite / Prisma)');
+  } catch (err: any) {
+    console.error('[PREFLIGHT] Database check FAILED (did you run "npx prisma db push"?):', err?.message || err);
+    process.exit(1);
+  }
+}
+
+// Start all bots after preflight
+runPreflightChecks().then(() =>
+  Promise.all(
+    bots.map(async (b, i) => {
+      let username = '';
+      try {
+        const me = await b.telegram.getMe();
+        username = me.username ? `@${me.username}` : '';
+      } catch {}
+      console.log(`Bot #${i} ${username ? `(${username}) ` : ''}started successfully and is ready!`);
+
+      return b.launch({
+        allowedUpdates: [
+          'message',
+          'edited_message',
+          'channel_post',
+          'edited_channel_post',
+          'callback_query',
+          'inline_query',
+          'chosen_inline_result'
+        ]
+      });
+    })
+  )
 ).catch(err => {
   console.error('Failed to launch all bots:', err);
 });

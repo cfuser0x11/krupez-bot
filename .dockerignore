@@ -1,0 +1,12 @@
+node_modules
+dist
+downloads
+bin
+.env
+*.db
+*.db-journal
+prisma/*.db
+prisma/*.db-journal
+.git
+src/apps/.git
+*.log

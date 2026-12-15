@@ -4,8 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import axios from 'axios';
 import { getCachedItem, buildUserCaption, uploadToChannelAndCache, sendMediaToChat, getChannelId, sendAlbumToUser, trySendFromCache, getFileIdForBot, importFileIdFromChannel } from './cache';
-import { normalizeUrl, detectPlatform, downloadYandexTrack } from './handler';
-import { downloadSpotify } from './apps/spotify';
+import { normalizeUrl, detectPlatform, downloadTrackFromMetadata } from './handler';
 import { downloadMedia, downloadVideo, extractCoverAsync, isAnimationFile, embedCoverToMp3 } from './engine';
 import { findAppForUrl } from './apps';
 import { getUserSettings, getPlatformMode } from './menu';
@@ -306,23 +305,24 @@ export async function handleChosenInlineResult(ctx: Context) {
       let downloadedFilePath = '';
       let meta: any = {};
 
-      if (isSpotify) {
-        const appRes = await downloadSpotify(cleanUrl, outputDir);
-        if (appRes.localPath && fs.existsSync(appRes.localPath)) {
+      const matchedAudioApp = findAppForUrl(cleanUrl);
+      if (matchedAudioApp) {
+        const appRes: any = await matchedAudioApp.download(cleanUrl, outputDir, { quality: settings?.audio_quality || 'high' });
+        if (appRes && appRes.localPath && fs.existsSync(appRes.localPath)) {
           downloadedFilePath = appRes.localPath;
           meta = {
             title: appRes.title,
             artists: appRes.artists,
-            album: appRes.album || 'Spotify',
+            album: appRes.album || matchedAudioApp.name,
             fileName: path.basename(appRes.localPath),
             thumbPath: appRes.thumbPath
           };
-        }
-      } else if (isYandex) {
-        const yRes = await downloadYandexTrack(cleanUrl, outputDir, settings?.audio_quality || 'high');
-        if (yRes && fs.existsSync(yRes.filePath)) {
-          downloadedFilePath = yRes.filePath;
-          meta = { title: yRes.title, artists: yRes.artists, album: yRes.album, fileName: yRes.fileName, thumbPath: yRes.thumbPath };
+        } else if (appRes && (appRes.title || appRes.artists)) {
+          const metaRes = await downloadTrackFromMetadata(appRes, outputDir, settings?.audio_quality || 'high');
+          if (metaRes && fs.existsSync(metaRes.filePath)) {
+            downloadedFilePath = metaRes.filePath;
+            meta = { title: metaRes.title, artists: metaRes.artists, album: metaRes.album, fileName: metaRes.fileName, thumbPath: metaRes.thumbPath };
+          }
         }
       } else {
         const userFmt = settings?.format || 'mp3';

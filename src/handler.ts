@@ -5,13 +5,10 @@ import axios from 'axios';
 import * as crypto from 'crypto';
 import { initUser } from './db';
 import { downloadMedia, downloadVideo, extractCoverAsync, resizeThumbnailTo320Async, embedCoverToMp3 } from './engine';
-import { downloadSpotify } from './apps/spotify';
-import { scrapeYandexMetadata } from './apps/yandex';
 import { sendToUser, sendAlbumToUser, trySendFromCache } from './cache';
 import { getUserSettings, getPlatformMode } from './menu';
 import { getUserLang, getText, t } from './i18n';
 import { findAppForUrl } from './apps';
-import { downloadTwitter } from './apps/twitter';
 
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
@@ -52,19 +49,20 @@ export function normalizeUrl(url: string): string {
   return url.trim();
 }
 
-export async function downloadYandexTrack(
-  cleanUrl: string,
+export async function downloadTrackFromMetadata(
+  meta: { title?: string; artists?: string; album?: string; thumbnail?: string },
   outputDir: string,
   audioQuality: string = 'high'
 ): Promise<{ filePath: string; title: string; artists: string; album: string; fileName: string; thumbPath?: string } | null> {
-  const yandexMeta = await scrapeYandexMetadata(cleanUrl);
-  const safeTitle = (yandexMeta.title || 'yandex_track').replace(/[\/\\?%*:|"<>]/g, '_');
+  const title = meta.title || 'track';
+  const artists = meta.artists || 'Unknown';
+  const safeTitle = title.replace(/[\/\\?%*:|"<>]/g, '_');
   const fileName = `${safeTitle}.mp3`;
   const filePath = path.join(outputDir, fileName);
 
   if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
 
-  const query = `ytsearch1:${yandexMeta.artists} ${yandexMeta.title} audio`.trim();
+  const query = `ytsearch1:${artists} ${title} audio`.trim();
   const downloadedPath = await downloadMedia({
     url: query,
     format: 'mp3',
@@ -82,11 +80,11 @@ export async function downloadYandexTrack(
   }
 
   let thumbPath: string | undefined;
-  if (yandexMeta.thumbnail) {
+  if (meta.thumbnail) {
     try {
       const rawThumb = path.join(outputDir, `.thumb_raw_${Date.now()}.jpg`);
       const thumbWriter = fs.createWriteStream(rawThumb);
-      const thumbResponse = await axios({ url: yandexMeta.thumbnail, method: 'GET', responseType: 'stream' });
+      const thumbResponse = await axios({ url: meta.thumbnail, method: 'GET', responseType: 'stream' });
       await new Promise<void>((resolve, reject) => {
         thumbResponse.data.pipe(thumbWriter);
         thumbWriter.on('finish', resolve);
@@ -100,14 +98,14 @@ export async function downloadYandexTrack(
   }
 
   if (thumbPath && fs.existsSync(thumbPath)) {
-    await embedCoverToMp3(filePath, thumbPath, yandexMeta.title, yandexMeta.artists);
+    await embedCoverToMp3(filePath, thumbPath, title, artists);
   }
 
   return {
     filePath,
-    title: yandexMeta.title,
-    artists: yandexMeta.artists,
-    album: yandexMeta.album || 'Unknown',
+    title,
+    artists,
+    album: meta.album || 'Unknown',
     fileName,
     thumbPath
   };
@@ -287,14 +285,14 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
   try {
     const matchedApp = findAppForUrl(cleanUrl);
     if (matchedApp) {
-      const appRes = await matchedApp.download(cleanUrl, outputDir, { quality: audioQuality, onProgress });
+      const appRes: any = await matchedApp.download(cleanUrl, outputDir, { quality: audioQuality, onProgress });
       clearInterval(animInterval);
       if (appRes && appRes.imagePaths && appRes.imagePaths.length === 1 && !appRes.localPath) {
         appRes.localPath = appRes.imagePaths[0];
         appRes.isVideo = false;
       }
       if (appRes && appRes.imagePaths && appRes.imagePaths.length > 1) {
-        const validImages = appRes.imagePaths.filter(p => fs.existsSync(p));
+        const validImages = appRes.imagePaths.filter((p: string) => fs.existsSync(p));
         await sendAlbumToUser(ctx, validImages, cleanUrl, undefined, settings);
         for (const p of validImages) { try { fs.unlinkSync(p); } catch {} }
         try { await ctx.telegram.deleteMessage(ctx.chat!.id, statusMsg.message_id); } catch (e) {}
@@ -309,74 +307,34 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
         }, settings, mediaType as any);
         try { fs.unlinkSync(appRes.localPath); } catch {}
         await deleteStatusMessage(ctx, statusMsg.message_id);
+      } else if (appRes && !appRes.localPath && (appRes.title || appRes.artists)) {
+        const metaRes = await downloadTrackFromMetadata(appRes, outputDir, audioQuality);
+        if (metaRes && fs.existsSync(metaRes.filePath)) {
+          await sendToUser(ctx, metaRes.filePath, cleanUrl, {
+            title: metaRes.title,
+            artists: metaRes.artists,
+            album: metaRes.album,
+            fileName: metaRes.fileName,
+            thumbPath: metaRes.thumbPath
+          }, settings, 'audio');
+          if (metaRes.thumbPath && fs.existsSync(metaRes.thumbPath)) {
+            await fs.promises.unlink(metaRes.thumbPath).catch(() => {});
+          }
+          await deleteStatusMessage(ctx, statusMsg.message_id);
+        } else {
+          await ctx.reply('Could not retrieve audio track.');
+        }
       }
       await deleteRequestMessage(ctx);
     } else if (isAudioDownload && !cleanUrl.includes('tiktok.com')) {
-      if (cleanUrl.includes('music.yandex.')) {
-        const yRes = await downloadYandexTrack(cleanUrl, outputDir, audioQuality);
-        clearInterval(animInterval);
-
-        if (yRes && fs.existsSync(yRes.filePath)) {
-          await sendToUser(ctx, yRes.filePath, cleanUrl, {
-            title: yRes.title,
-            artists: yRes.artists,
-            album: yRes.album,
-            fileName: yRes.fileName,
-            thumbPath: yRes.thumbPath
-          }, settings, 'audio');
-
-          if (yRes.thumbPath && fs.existsSync(yRes.thumbPath)) {
-            await fs.promises.unlink(yRes.thumbPath).catch(() => {});
-          }
-          await deleteStatusMessage(ctx, statusMsg.message_id);
-          await deleteRequestMessage(ctx);
-        } else {
-          await ctx.reply('Could not retrieve Yandex Music track.');
-        }
-      } else {
-        // Generic Audio download via yt-dlp (YouTube, YT Music, SoundCloud, X audio)
-        const downloadedFilePath = await downloadMedia({
-          url: cleanUrl,
-          format,
-          outputDir,
-          quality: audioQuality,
-          onProgress
-        });
-
-        clearInterval(animInterval);
-
-        if (downloadedFilePath && fs.existsSync(downloadedFilePath)) {
-          const fileName = path.basename(downloadedFilePath);
-          const coverPath = await extractCoverAsync(downloadedFilePath);
-
-          await sendToUser(ctx, downloadedFilePath, cleanUrl, {
-            fileName,
-            thumbPath: coverPath
-          }, settings, 'audio');
-
-          if (coverPath && fs.existsSync(coverPath)) {
-            try { fs.unlinkSync(coverPath); } catch {}
-          }
-
-          await deleteStatusMessage(ctx, statusMsg.message_id);
-          await deleteRequestMessage(ctx);
-        } else {
-          await ctx.reply('Could not retrieve audio file.');
-        }
-      }
-    } else if (cleanUrl.includes('twitter.com') || cleanUrl.includes('x.com')) {
-      // Handle X / Twitter Video or Photo Tweets
-      let downloadedFilePath = '';
-      try {
-        downloadedFilePath = await downloadVideo({
-          url: cleanUrl,
-          outputDir,
-          videoQuality,
-          onProgress
-        });
-      } catch (xErr: any) {
-        console.warn('[handleDownload] Twitter video download failed, checking for photos:', xErr?.message || xErr);
-      }
+      // Generic Audio download via yt-dlp (YouTube, YT Music, SoundCloud, etc.)
+      const downloadedFilePath = await downloadMedia({
+        url: cleanUrl,
+        format,
+        outputDir,
+        quality: audioQuality,
+        onProgress
+      });
 
       clearInterval(animInterval);
 
@@ -387,7 +345,7 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
         await sendToUser(ctx, downloadedFilePath, cleanUrl, {
           fileName,
           thumbPath: coverPath
-        }, settings, 'video');
+        }, settings, 'audio');
 
         if (coverPath && fs.existsSync(coverPath)) {
           try { fs.unlinkSync(coverPath); } catch {}
@@ -396,25 +354,11 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
         await deleteStatusMessage(ctx, statusMsg.message_id);
         await deleteRequestMessage(ctx);
       } else {
-        // Try Twitter photo download via vxtwitter / fxtwitter API
-        const photoResult = await downloadTwitter(cleanUrl, outputDir);
-        if (photoResult?.imagePaths && photoResult.imagePaths.length > 0) {
-          if (photoResult.imagePaths.length === 1) {
-            await sendToUser(ctx, photoResult.imagePaths[0], cleanUrl, {
-              fileName: path.basename(photoResult.imagePaths[0])
-            }, settings, 'photo');
-          } else {
-            await sendAlbumToUser(ctx, photoResult.imagePaths, cleanUrl, undefined, settings);
-          }
-          await deleteStatusMessage(ctx, statusMsg.message_id);
-          await deleteRequestMessage(ctx);
-        } else {
-          throw new Error('Could not download video or photos from X / Twitter.');
-        }
+        await ctx.reply('Could not retrieve audio file.');
       }
     } else {
-      // Handle YouTube Video (MP4)
-      let downloadedFilePath = await downloadVideo({
+      // Generic Video Download (YouTube, Vimeo, etc.)
+      const downloadedFilePath = await downloadVideo({
         url: cleanUrl,
         outputDir,
         videoQuality,
