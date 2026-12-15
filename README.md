@@ -17,8 +17,6 @@
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.5-3178C6?logo=typescript&logoColor=white" alt="TypeScript" /></a>
 </p>
 
----
-
 ## Table of Contents
 
 - [Features](#features)
