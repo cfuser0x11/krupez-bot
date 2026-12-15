@@ -1,4 +1,4 @@
-# Krupez Bot (`krupez-bot`)
+# Krupez Bot
 
 [![CI](https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
