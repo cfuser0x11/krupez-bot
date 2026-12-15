@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/krupez-vector.svg" width="140" alt="Krupez Bot Logo" />
+</p>
+
 # Krupez Bot
 
 [![CI](https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml)
