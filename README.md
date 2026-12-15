@@ -39,9 +39,9 @@ Extensible platform extractors (TikTok, Instagram, Twitter/X, Spotify, Yandex, e
 
 ## Installation & Setup
 
-1. **Clone the Repository**:
+1. **Clone the Repository (with `krupez-modules` submodule)**:
    ```bash
-   git clone https://github.com/cfuser0x11/krupez-bot.git
+   git clone --recursive https://github.com/cfuser0x11/krupez-bot.git
    cd krupez-bot
    ```
 
@@ -91,6 +91,17 @@ Extensible platform extractors (TikTok, Instagram, Twitter/X, Spotify, Yandex, e
 
 ## Running the Bot
 
+### Docker (Recommended)
+Build and start the bot in the background with persistent SQLite storage (`./prisma`) and `downloads/` volume:
+```bash
+docker compose up -d --build
+```
+View live logs or stop the container:
+```bash
+docker compose logs -f
+docker compose down
+```
+
 ### Manual Launch (Foreground)
 Compile TypeScript and start the bot with live console logs:
 ```bash
@@ -102,21 +113,6 @@ Enable detailed step-by-step diagnostic logs (requests, API payloads, execution 
 ```bash
 npm run build && LOG_LEVEL=debug npm start
 ```
-
-### Background Daemon Management
-Use the included helper script in `./dev/st.sh`:
-- **Start / Restart**:
-  ```bash
-  ./dev/st.sh reart
-  ```
-- **Stop**:
-  ```bash
-  ./dev/st.sh op
-  ```
-- **Build & Start**:
-  ```bash
-  ./dev/st.sh art
-  ```
 
 ---
 
