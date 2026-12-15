@@ -24,7 +24,7 @@ import {
 import { getUserLang, getText, t } from './i18n';
 import { handleInlineQuery, handleChosenInlineResult, handleInlineDownloadCallback } from './inline';
 import { cleanStaleTempFiles } from './engine';
-import { initLogger } from './logger';
+import { initLogger, getLogLevel } from './logger';
 
 dotenv.config();
 initLogger();
@@ -65,28 +65,30 @@ for (const tok of uniqueTokens) {
 // Set the default bot reference in cache.ts to the first bot instance
 setBotInstance(bots[0]);
 
-/* Intercept and log all outbound Telegram Bot API calls for each bot */
+/* Intercept and log all outbound Telegram Bot API calls for each bot when debug is enabled */
 for (let i = 0; i < bots.length; i++) {
   const b = bots[i];
   const originalCallApi = b.telegram.callApi.bind(b.telegram);
   (b.telegram as any).callApi = function (method: any, data: any) {
-    try {
-      const cleanData = JSON.parse(
-        JSON.stringify(data, (key, value) => {
-          if (value && typeof value === 'object') {
-            if (value.source || value.pipe || value._readableState) {
-              return '[File Stream/Buffer]';
+    if (getLogLevel() === 'debug') {
+      try {
+        const cleanData = JSON.parse(
+          JSON.stringify(data, (key, value) => {
+            if (value && typeof value === 'object') {
+              if (value.source || value.pipe || value._readableState) {
+                return '[File Stream/Buffer]';
+              }
             }
-          }
-          if (typeof value === 'string' && value.length > 500) {
-            return value.substring(0, 500) + '... [TRUNCATED]';
-          }
-          return value;
-        })
-      );
-      console.debug(`[BOT #${i} OUTBOUND] Method: ${method}, Payload:`, JSON.stringify(cleanData, null, 2));
-    } catch (e) {
-      console.debug(`[BOT #${i} OUTBOUND] Method: ${method} (Payload serialization failed)`);
+            if (typeof value === 'string' && value.length > 500) {
+              return value.substring(0, 500) + '... [TRUNCATED]';
+            }
+            return value;
+          })
+        );
+        console.debug(`[BOT #${i} OUTBOUND] Method: ${method}, Payload:`, JSON.stringify(cleanData, null, 2));
+      } catch (e) {
+        console.debug(`[BOT #${i} OUTBOUND] Method: ${method} (Payload serialization failed)`);
+      }
     }
     return originalCallApi(method, data);
   };
@@ -104,7 +106,9 @@ for (const b of bots) {
 
   /* Global Debug Middleware Logger */
   b.use(async (ctx, next) => {
-    console.debug(`[BOT #${botIdx} DEBUG UPDATE] Type: ${ctx.updateType}`, JSON.stringify(ctx.update, null, 2));
+    if (getLogLevel() === 'debug') {
+      console.debug(`[BOT #${botIdx} DEBUG UPDATE] Type: ${ctx.updateType}`, JSON.stringify(ctx.update, null, 2));
+    }
     return next();
   });
 
@@ -351,10 +355,6 @@ for (const b of bots) {
 
     const lang = await getUserLang(ctx.from!.id);
     await ctx.answerCbQuery(getText(lang, 'done'));
-  });
-
-  b.action('menu_fmt_disabled', async (ctx) => {
-    await ctx.answerCbQuery();
   });
 
   b.action('menu_fmt', async (ctx) => {

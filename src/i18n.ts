@@ -28,8 +28,10 @@ const locales: Record<string, Record<string, string>> = {
 
 export async function getUserLang(telegramId: bigint | number): Promise<string> {
   try {
+    const id = BigInt(telegramId);
+    if (id <= 0n) return 'en';
     const user = await prisma.user.findUnique({
-      where: { telegramId: BigInt(telegramId) }
+      where: { telegramId: id }
     });
     let baseLang = 'en';
     if (user && (user.language === 'ru' || user.language === 'en')) {

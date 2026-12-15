@@ -1,5 +1,6 @@
 import { Context } from 'telegraf';
 import * as fs from 'fs';
+import * as path from 'path';
 import { prisma } from './db';
 import { isAnimationFile, getVideoMetadata, cleanupMediaFiles, cleanStaleTempFiles } from './engine';
 import { UserSettings } from './menu';
@@ -242,10 +243,10 @@ export async function sendMediaToChat(
     if (type === 'video') {
       const filePath2 = typeof fileInput === 'string' ? fileInput : (fileInput as any).source || '';
       if (filePath2 && fs.existsSync(filePath2)) {
-        if (isAnimationFile(filePath2)) {
+        if (await isAnimationFile(filePath2)) {
           return await telegram.sendAnimation(chatId, fileInput as any, extra);
         }
-        const vMeta = getVideoMetadata(filePath2);
+        const vMeta = await getVideoMetadata(filePath2);
         if (vMeta.width) extra.width = vMeta.width;
         if (vMeta.height) extra.height = vMeta.height;
         if (vMeta.duration) extra.duration = vMeta.duration;
@@ -372,7 +373,7 @@ export async function uploadToChannelAndCache(
 ): Promise<{ fileId: string }> {
   const telegram = telegramInput || getBotInstance().telegram;
   const botKey = getBotUsername(telegram);
-  const fileName = meta.fileName || require('path').basename(localPath);
+  const fileName = meta.fileName || path.basename(localPath);
   const channelCaption = buildChannelCaption(sourceUrl);
 
   const sent = await sendMediaToChat(
@@ -441,7 +442,7 @@ export async function sendToUser(
         const { fileId } = await uploadToChannelAndCache(localPath, sourceUrl, meta, mediaType, ctx.telegram);
         await sendMediaToChat(ctx.chat!.id, fileId, userCaption, meta, mediaType, ctx.telegram);
       } else {
-        const fileName = meta.fileName || require('path').basename(localPath);
+        const fileName = meta.fileName || path.basename(localPath);
         await sendMediaToChat(ctx.chat!.id, { source: localPath, filename: fileName }, userCaption, meta, mediaType, ctx.telegram);
       }
     }
@@ -471,7 +472,6 @@ export async function sendAlbumToUser(
   const botKey = ctx.botInfo?.username?.toLowerCase() || 'default';
   const userCaption = buildUserCaption(sourceUrl, userSettings, ctx.botInfo?.username);
   const channelCaption = buildChannelCaption(sourceUrl);
-  const path = require('path');
 
   try {
     // 1. Try sending from cache if album already uploaded

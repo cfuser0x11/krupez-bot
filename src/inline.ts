@@ -4,10 +4,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import axios from 'axios';
 import { getCachedItem, buildUserCaption, uploadToChannelAndCache, sendMediaToChat, getChannelId, sendAlbumToUser, trySendFromCache, getFileIdForBot, importFileIdFromChannel } from './cache';
-import { normalizeUrl, detectPlatform } from './handler';
+import { normalizeUrl, detectPlatform, downloadYandexTrack } from './handler';
 import { downloadSpotify } from './apps/spotify';
-import { scrapeYandexMetadata } from './apps/yandex';
-import { downloadMedia, downloadVideo, extractCover, resizeThumbnailTo320, isAnimationFile, embedCoverToMp3 } from './engine';
+import { downloadMedia, downloadVideo, extractCoverAsync, isAnimationFile, embedCoverToMp3 } from './engine';
 import { findAppForUrl } from './apps';
 import { getUserSettings, getPlatformMode } from './menu';
 import { getUserLang, getText } from './i18n';
@@ -45,12 +44,12 @@ export function getUrlFromHash(hash: string): string | undefined {
 }
 
 /** Detect what kind of inline result type a local file path should map to */
-function detectMediaType(filePath: string): 'audio' | 'video' | 'animation' | 'photo' {
+async function detectMediaType(filePath: string): Promise<'audio' | 'video' | 'animation' | 'photo'> {
   const lower = filePath.toLowerCase();
   if (lower.endsWith('.mp3') || lower.endsWith('.m4a') || lower.endsWith('.ogg') || lower.endsWith('.flac')) return 'audio';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png') || lower.endsWith('.webp')) return 'photo';
   if (lower.endsWith('.mp4')) {
-    return isAnimationFile(filePath) ? 'animation' : 'video';
+    return (await isAnimationFile(filePath)) ? 'animation' : 'video';
   }
   return 'audio';
 }
@@ -278,7 +277,7 @@ export async function handleChosenInlineResult(ctx: Context) {
     if (targetType === 'video' && videoFileId) {
       const isAlbum = videoFileId.startsWith('{') || videoFileId.startsWith('[');
       if (inlineMessageId && !isAlbum) {
-        const mediaType = detectMediaType(cached.fileName || '');
+        const mediaType = await detectMediaType(cached.fileName || '');
         const success = await editInlineToMedia(ctx, inlineMessageId, videoFileId, mediaType, userCaption);
         if (success) return;
       }
@@ -320,43 +319,10 @@ export async function handleChosenInlineResult(ctx: Context) {
           };
         }
       } else if (isYandex) {
-        const yMeta = await scrapeYandexMetadata(cleanUrl);
-        const safeTitle = (yMeta.title || 'track').replace(/[\/\\?%*:|"<>]/g, '_');
-        const fileName = `${safeTitle}.mp3`;
-        const filePath = path.join(outputDir, fileName);
-        const query = `ytsearch1:${yMeta.artists} ${yMeta.title} audio`.trim();
-
-        const dp = await downloadMedia({ url: query, format: 'mp3', outputDir, quality: 'high' });
-        if (dp && fs.existsSync(dp)) {
-          if (path.resolve(dp) !== path.resolve(filePath)) {
-            fs.copyFileSync(dp, filePath);
-            try { fs.unlinkSync(dp); } catch {}
-          }
-          downloadedFilePath = filePath;
-
-          let thumbPath: string | undefined;
-          if (yMeta.thumbnail) {
-            try {
-              const rawThumb = path.join(outputDir, `.thumb_raw_${Date.now()}.jpg`);
-              const thumbWriter = fs.createWriteStream(rawThumb);
-              const thumbResponse = await axios({ url: yMeta.thumbnail, method: 'GET', responseType: 'stream' });
-              await new Promise<void>((resolve, reject) => {
-                thumbResponse.data.pipe(thumbWriter);
-                thumbWriter.on('finish', resolve);
-                thumbWriter.on('error', reject);
-              });
-              thumbPath = resizeThumbnailTo320(rawThumb);
-              if (rawThumb !== thumbPath && fs.existsSync(rawThumb)) {
-                try { fs.unlinkSync(rawThumb); } catch {}
-              }
-            } catch (tErr) {}
-          }
-
-          if (thumbPath && fs.existsSync(thumbPath)) {
-            embedCoverToMp3(filePath, thumbPath, yMeta.title, yMeta.artists);
-          }
-
-          meta = { title: yMeta.title, artists: yMeta.artists, album: yMeta.album || 'Unknown', fileName, thumbPath };
+        const yRes = await downloadYandexTrack(cleanUrl, outputDir, settings?.audio_quality || 'high');
+        if (yRes && fs.existsSync(yRes.filePath)) {
+          downloadedFilePath = yRes.filePath;
+          meta = { title: yRes.title, artists: yRes.artists, album: yRes.album, fileName: yRes.fileName, thumbPath: yRes.thumbPath };
         }
       } else {
         const userFmt = settings?.format || 'mp3';
@@ -364,9 +330,9 @@ export async function handleChosenInlineResult(ctx: Context) {
         const dp = await downloadMedia({ url: cleanUrl, format: userFmt, outputDir, quality: userAudioQuality });
         if (dp && fs.existsSync(dp)) {
           downloadedFilePath = dp;
-          const coverPath = extractCover(dp);
+          const coverPath = await extractCoverAsync(dp);
           if (coverPath && fs.existsSync(coverPath)) {
-            embedCoverToMp3(dp, coverPath);
+            await embedCoverToMp3(dp, coverPath);
           }
           meta = { fileName: path.basename(dp), thumbPath: coverPath };
         }
@@ -409,7 +375,7 @@ export async function handleChosenInlineResult(ctx: Context) {
       const dlPath = await downloadVideo({ url: cleanUrl, outputDir, videoQuality: settings?.video_quality });
       if (!dlPath || !fs.existsSync(dlPath)) throw new Error('Video download failed');
 
-      const mediaType = detectMediaType(dlPath);
+      const mediaType = await detectMediaType(dlPath);
       const { fileId } = await uploadToChannelAndCache(dlPath, cleanUrl, { fileName: path.basename(dlPath) }, 'video', ctx.telegram);
       await deliverInlineMedia(ctx, inlineMessageId, userId, fileId, mediaType, userCaption, lang);
       return;

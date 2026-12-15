@@ -4,12 +4,12 @@ import * as path from 'path';
 import axios from 'axios';
 import * as crypto from 'crypto';
 import { initUser } from './db';
-import { downloadMedia, downloadVideo, extractCover, resizeThumbnailTo320, embedCoverToMp3 } from './engine';
+import { downloadMedia, downloadVideo, extractCoverAsync, resizeThumbnailTo320Async, embedCoverToMp3 } from './engine';
 import { downloadSpotify } from './apps/spotify';
 import { scrapeYandexMetadata } from './apps/yandex';
 import { sendToUser, sendAlbumToUser, trySendFromCache } from './cache';
 import { getUserSettings, getPlatformMode } from './menu';
-import { t } from './i18n';
+import { getUserLang, getText, t } from './i18n';
 import { findAppForUrl } from './apps';
 import { downloadTwitter } from './apps/twitter';
 
@@ -40,17 +40,77 @@ export function detectPlatform(url: string): 'ytmusic' | 'youtube' | 'tiktok' | 
 export function normalizeUrl(url: string): string {
   try {
     const parsed = new URL(url.trim());
-    if (parsed.hostname.includes('youtube.com') || parsed.hostname.includes('youtu.be')) {
-      if (parsed.searchParams.has('si')) parsed.searchParams.delete('si');
-      if (parsed.searchParams.has('pp')) parsed.searchParams.delete('pp');
-      return parsed.toString();
+    const trackingParams = [
+      'si', 'pp', 'igsh', 'igshid', 's', 't', 'fbclid',
+      'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'
+    ];
+    for (const p of trackingParams) {
+      parsed.searchParams.delete(p);
     }
-    if (parsed.hostname.includes('spotify.com')) {
-      if (parsed.searchParams.has('si')) parsed.searchParams.delete('si');
-      return parsed.toString();
-    }
+    return parsed.toString();
   } catch (e) {}
   return url.trim();
+}
+
+export async function downloadYandexTrack(
+  cleanUrl: string,
+  outputDir: string,
+  audioQuality: string = 'high'
+): Promise<{ filePath: string; title: string; artists: string; album: string; fileName: string; thumbPath?: string } | null> {
+  const yandexMeta = await scrapeYandexMetadata(cleanUrl);
+  const safeTitle = (yandexMeta.title || 'yandex_track').replace(/[\/\\?%*:|"<>]/g, '_');
+  const fileName = `${safeTitle}.mp3`;
+  const filePath = path.join(outputDir, fileName);
+
+  if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
+
+  const query = `ytsearch1:${yandexMeta.artists} ${yandexMeta.title} audio`.trim();
+  const downloadedPath = await downloadMedia({
+    url: query,
+    format: 'mp3',
+    outputDir,
+    quality: audioQuality
+  });
+
+  if (!downloadedPath || !fs.existsSync(downloadedPath)) {
+    return null;
+  }
+
+  if (path.resolve(downloadedPath) !== path.resolve(filePath)) {
+    await fs.promises.copyFile(downloadedPath, filePath);
+    await fs.promises.unlink(downloadedPath).catch(() => {});
+  }
+
+  let thumbPath: string | undefined;
+  if (yandexMeta.thumbnail) {
+    try {
+      const rawThumb = path.join(outputDir, `.thumb_raw_${Date.now()}.jpg`);
+      const thumbWriter = fs.createWriteStream(rawThumb);
+      const thumbResponse = await axios({ url: yandexMeta.thumbnail, method: 'GET', responseType: 'stream' });
+      await new Promise<void>((resolve, reject) => {
+        thumbResponse.data.pipe(thumbWriter);
+        thumbWriter.on('finish', resolve);
+        thumbWriter.on('error', reject);
+      });
+      thumbPath = await resizeThumbnailTo320Async(rawThumb);
+      if (rawThumb !== thumbPath && fs.existsSync(rawThumb)) {
+        await fs.promises.unlink(rawThumb).catch(() => {});
+      }
+    } catch {}
+  }
+
+  if (thumbPath && fs.existsSync(thumbPath)) {
+    await embedCoverToMp3(filePath, thumbPath, yandexMeta.title, yandexMeta.artists);
+  }
+
+  return {
+    filePath,
+    title: yandexMeta.title,
+    artists: yandexMeta.artists,
+    album: yandexMeta.album || 'Unknown',
+    fileName,
+    thumbPath
+  };
 }
 
 export function extractUrlFromCtx(ctx: Context): string | null {
@@ -109,8 +169,11 @@ async function deleteStatusMessage(ctx: Context, statusMsgId: number) {
  * Handle URL download requests for private chats, groups, and channels
  */
 export async function handleDownload(ctx: Context, text?: string, overrideMode?: 'video' | 'audio') {
-  const userId = ctx.from?.id || ctx.chat?.id || 0;
-  await initUser(BigInt(userId));
+  const userId = ctx.from?.id || 0;
+  if (userId) {
+    await initUser(BigInt(userId));
+  }
+  const lang = await getUserLang(userId);
 
   const urlText = text || (ctx.message && 'text' in ctx.message ? ctx.message.text : '');
   if (!urlText) {
@@ -141,9 +204,9 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
     if (mode === 'ask') {
       console.debug('[handleDownload] Platform mode is "ask", prompting format choice for:', cleanUrl);
       const hash = getAskUrlHash(cleanUrl);
-      const btnVideo = await t(userId, 'mode_video');
-      const btnAudio = await t(userId, 'mode_audio');
-      await ctx.reply(await t(userId, 'ask_prompt'), {
+      const btnVideo = getText(lang, 'mode_video');
+      const btnAudio = getText(lang, 'mode_audio');
+      await ctx.reply(getText(lang, 'ask_prompt'), {
         reply_markup: {
           inline_keyboard: [
             [
@@ -164,7 +227,6 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
   console.debug('[handleDownload] Target download mode resolved:', { userMode, isAudioDownload, requestedType });
 
   // 1. FAST CACHE CHECK
-  ctx.sendChatAction('upload_video').catch(() => {});
   console.debug('[handleDownload] Checking cache database for:', cleanUrl);
   const cacheSent = await trySendFromCache(ctx, cleanUrl, settings, requestedType);
   if (cacheSent) {
@@ -173,13 +235,14 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
     return;
   }
 
+  ctx.sendChatAction(requestedType === 'audio' ? 'upload_voice' : 'upload_video').catch(() => {});
   console.debug('[handleDownload] Cache MISS. Proceeding with active download pipeline.');
   const format = settings.format || 'mp3';
   const outputDir = settings.outputDir || 'downloads';
   const audioQuality = settings.audio_quality || 'high';
   const videoQuality = settings.video_quality || '720';
 
-  const processingText = await t(userId, 'processing');
+  const processingText = getText(lang, 'processing');
   const initialStatusText = `${processingText} ${SPINNER[0]}`;
   const statusMsg = await ctx.reply(initialStatusText);
   console.debug('[handleDownload] Created status spinner message:', statusMsg.message_id);
@@ -250,61 +313,20 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
       await deleteRequestMessage(ctx);
     } else if (isAudioDownload && !cleanUrl.includes('tiktok.com')) {
       if (cleanUrl.includes('music.yandex.')) {
-        const yandexMeta = await scrapeYandexMetadata(cleanUrl);
+        const yRes = await downloadYandexTrack(cleanUrl, outputDir, audioQuality);
         clearInterval(animInterval);
 
-        const safeTitle = (yandexMeta.title || 'yandex_track').replace(/[\/\\?%*:|"<>]/g, '_');
-        const fileName = `${safeTitle}.mp3`;
-        const filePath = path.join(outputDir, fileName);
-
-        if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
-
-        const query = `ytsearch1:${yandexMeta.artists} ${yandexMeta.title} audio`.trim();
-        const downloadedPath = await downloadMedia({
-          url: query,
-          format,
-          outputDir,
-          quality: audioQuality
-        });
-
-        if (downloadedPath && fs.existsSync(downloadedPath)) {
-          if (path.resolve(downloadedPath) !== path.resolve(filePath)) {
-            fs.copyFileSync(downloadedPath, filePath);
-            try { fs.unlinkSync(downloadedPath); } catch {}
-          }
-
-          let thumbPath: string | undefined;
-          if (yandexMeta.thumbnail) {
-            try {
-              const rawThumb = path.join(outputDir, `.thumb_raw_${Date.now()}.jpg`);
-              const thumbWriter = fs.createWriteStream(rawThumb);
-              const thumbResponse = await axios({ url: yandexMeta.thumbnail, method: 'GET', responseType: 'stream' });
-              await new Promise<void>((resolve, reject) => {
-                thumbResponse.data.pipe(thumbWriter);
-                thumbWriter.on('finish', resolve);
-                thumbWriter.on('error', reject);
-              });
-              thumbPath = resizeThumbnailTo320(rawThumb);
-              if (rawThumb !== thumbPath && fs.existsSync(rawThumb)) {
-                try { fs.unlinkSync(rawThumb); } catch {}
-              }
-            } catch (tErr) {}
-          }
-
-          if (thumbPath && fs.existsSync(thumbPath)) {
-            embedCoverToMp3(filePath, thumbPath, yandexMeta.title, yandexMeta.artists);
-          }
-
-          await sendToUser(ctx, filePath, cleanUrl, {
-            title: yandexMeta.title,
-            artists: yandexMeta.artists,
-            album: yandexMeta.album || 'Unknown',
-            fileName,
-            thumbPath
+        if (yRes && fs.existsSync(yRes.filePath)) {
+          await sendToUser(ctx, yRes.filePath, cleanUrl, {
+            title: yRes.title,
+            artists: yRes.artists,
+            album: yRes.album,
+            fileName: yRes.fileName,
+            thumbPath: yRes.thumbPath
           }, settings, 'audio');
 
-          if (thumbPath && fs.existsSync(thumbPath)) {
-            try { fs.unlinkSync(thumbPath); } catch {}
+          if (yRes.thumbPath && fs.existsSync(yRes.thumbPath)) {
+            await fs.promises.unlink(yRes.thumbPath).catch(() => {});
           }
           await deleteStatusMessage(ctx, statusMsg.message_id);
           await deleteRequestMessage(ctx);
@@ -325,7 +347,7 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
 
         if (downloadedFilePath && fs.existsSync(downloadedFilePath)) {
           const fileName = path.basename(downloadedFilePath);
-          const coverPath = extractCover(downloadedFilePath);
+          const coverPath = await extractCoverAsync(downloadedFilePath);
 
           await sendToUser(ctx, downloadedFilePath, cleanUrl, {
             fileName,
@@ -360,7 +382,7 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
 
       if (downloadedFilePath && fs.existsSync(downloadedFilePath)) {
         const fileName = path.basename(downloadedFilePath);
-        const coverPath = extractCover(downloadedFilePath);
+        const coverPath = await extractCoverAsync(downloadedFilePath);
 
         await sendToUser(ctx, downloadedFilePath, cleanUrl, {
           fileName,
@@ -403,7 +425,7 @@ export async function handleDownload(ctx: Context, text?: string, overrideMode?:
 
       if (downloadedFilePath && fs.existsSync(downloadedFilePath)) {
         const fileName = path.basename(downloadedFilePath);
-        const coverPath = extractCover(downloadedFilePath);
+        const coverPath = await extractCoverAsync(downloadedFilePath);
 
         await sendToUser(ctx, downloadedFilePath, cleanUrl, {
           fileName,

@@ -1,6 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { execFileSync, spawn } from 'child_process';
+import { execFile, execFileSync, spawn } from 'child_process';
+import { promisify } from 'util';
+
+const execFileAsync = promisify(execFile);
 
 export const YTDLP_PATH = path.join(__dirname, '..', 'bin', 'yt-dlp');
 
@@ -123,16 +126,16 @@ export async function downloadMedia(options: DownloadOptions): Promise<string> {
   });
 }
 
-export function isAnimationFile(filePath: string): boolean {
+export async function isAnimationFile(filePath: string): Promise<boolean> {
   if (!filePath.toLowerCase().endsWith('.mp4')) return false;
   try {
-    const result = execFileSync('ffprobe', [
+    const { stdout } = await execFileAsync('ffprobe', [
       '-v', 'quiet',
       '-print_format', 'json',
       '-show_streams',
       filePath
-    ], { stdio: ['ignore', 'pipe', 'ignore'] });
-    const data = JSON.parse(result.toString());
+    ]);
+    const data = JSON.parse(stdout);
     const streams: any[] = data.streams || [];
     const hasAudio = streams.some((s: any) => s.codec_type === 'audio');
     return !hasAudio;
@@ -147,18 +150,18 @@ export interface VideoMetadata {
   duration?: number;
 }
 
-export function getVideoMetadata(filePath: string): VideoMetadata {
+export async function getVideoMetadata(filePath: string): Promise<VideoMetadata> {
   if (!filePath.toLowerCase().endsWith('.mp4') || !fs.existsSync(filePath)) return {};
   try {
-    const result = execFileSync('ffprobe', [
+    const { stdout } = await execFileAsync('ffprobe', [
       '-v', 'quiet',
       '-print_format', 'json',
       '-show_streams',
       '-show_format',
       filePath
-    ], { stdio: ['ignore', 'pipe', 'ignore'] });
+    ]);
 
-    const data = JSON.parse(result.toString());
+    const data = JSON.parse(stdout);
     const videoStream = (data.streams || []).find((s: any) => s.codec_type === 'video');
 
     let width = videoStream?.width;
@@ -182,21 +185,21 @@ export function getVideoMetadata(filePath: string): VideoMetadata {
   }
 }
 
-export function compressVideoToFit(filePath: string, maxBytes: number = 44 * 1024 * 1024): string {
+export async function compressVideoToFit(filePath: string, maxBytes: number = 44 * 1024 * 1024): Promise<string> {
   if (!fs.existsSync(filePath)) return filePath;
-  const initialSize = fs.statSync(filePath).size;
+  const initialSize = (await fs.promises.stat(filePath)).size;
   if (initialSize <= maxBytes) return filePath;
 
   try {
     // 1. Get video duration using ffprobe
-    const result = execFileSync('ffprobe', [
+    const { stdout } = await execFileAsync('ffprobe', [
       '-v', 'error',
       '-show_entries', 'format=duration',
       '-of', 'default=noprint_wrappers=1:nokey=1',
       filePath
-    ], { stdio: ['ignore', 'pipe', 'ignore'] });
+    ]);
 
-    const duration = parseFloat(result.toString().trim());
+    const duration = parseFloat(stdout.trim());
     if (isNaN(duration) || duration <= 0) return filePath;
 
     // 2. Calculate target total bitrate (target 42MB bits = maxBytes * 8 * 0.95)
@@ -208,7 +211,7 @@ export function compressVideoToFit(filePath: string, maxBytes: number = 44 * 102
     const compressedPath = filePath.replace(new RegExp(`${ext}$`), `_compressed${ext}`);
 
     // 3. Fast one-pass ffmpeg compression to fit under maxBytes
-    execFileSync(FFMPEG_PATH, [
+    await execFileAsync(FFMPEG_PATH, [
       '-y',
       '-i', filePath,
       '-c:v', 'libx264',
@@ -220,10 +223,10 @@ export function compressVideoToFit(filePath: string, maxBytes: number = 44 * 102
       '-c:a', 'aac',
       '-b:a', '128k',
       compressedPath
-    ], { stdio: ['ignore', 'ignore', 'ignore'] });
+    ]);
 
-    if (fs.existsSync(compressedPath) && fs.statSync(compressedPath).size <= maxBytes) {
-      try { fs.unlinkSync(filePath); } catch {}
+    if (fs.existsSync(compressedPath) && (await fs.promises.stat(compressedPath)).size <= maxBytes) {
+      await fs.promises.unlink(filePath).catch(() => {});
       return compressedPath;
     }
   } catch (err) {
@@ -286,7 +289,7 @@ export async function downloadVideo(options: VideoDownloadOptions): Promise<stri
       if (text.trim()) console.debug('[downloadVideo yt-dlp stderr]:', text.trim());
     });
 
-    child.on('close', (code) => {
+    child.on('close', async (code) => {
       console.debug('[downloadVideo] yt-dlp process closed with code:', code);
       if (code !== 0) {
         const errLine = stderrData.split(/[\r\n]+/).find(l => l.includes('ERROR:')) || 'Error downloading video.';
@@ -297,7 +300,7 @@ export async function downloadVideo(options: VideoDownloadOptions): Promise<stri
       console.debug('[downloadVideo] Output video path resolved to:', finalPath);
 
       if (finalPath && fs.existsSync(finalPath)) {
-        finalPath = compressVideoToFit(finalPath, 44 * 1024 * 1024);
+        finalPath = await compressVideoToFit(finalPath, 44 * 1024 * 1024);
       }
 
       resolve(finalPath || '');
@@ -323,6 +326,21 @@ export function resizeThumbnailTo320(rawThumbPath: string): string {
   }
 }
 
+export async function resizeThumbnailTo320Async(rawThumbPath: string): Promise<string> {
+  try {
+    const resizedPath = rawThumbPath.replace(/\.jpg$/, '_320.jpg');
+    await execFileAsync(FFMPEG_PATH, [
+      '-y',
+      '-i', rawThumbPath,
+      '-vf', 'scale=w=320:h=320:force_original_aspect_ratio=decrease',
+      resizedPath
+    ]);
+    return fs.existsSync(resizedPath) ? resizedPath : rawThumbPath;
+  } catch {
+    return rawThumbPath;
+  }
+}
+
 export function extractCover(audioPath: string): string | undefined {
   try {
     const coverPath = path.join(path.dirname(audioPath), `.cover_${Date.now()}.jpg`);
@@ -341,10 +359,28 @@ export function extractCover(audioPath: string): string | undefined {
   return undefined;
 }
 
+export async function extractCoverAsync(audioPath: string): Promise<string | undefined> {
+  try {
+    const coverPath = path.join(path.dirname(audioPath), `.cover_${Date.now()}.jpg`);
+    await execFileAsync(FFMPEG_PATH, [
+      '-y',
+      '-i', audioPath,
+      '-an',
+      '-vcodec', 'copy',
+      coverPath
+    ]);
+
+    if (fs.existsSync(coverPath) && (await fs.promises.stat(coverPath)).size > 0) {
+      return await resizeThumbnailTo320Async(coverPath);
+    }
+  } catch {}
+  return undefined;
+}
+
 /**
  * Embeds a JPG cover image into an MP3 file ID3v2 tags via FFmpeg
  */
-export function embedCoverToMp3(mp3Path: string, coverPath: string, title?: string, performer?: string) {
+export async function embedCoverToMp3(mp3Path: string, coverPath: string, title?: string, performer?: string) {
   if (!fs.existsSync(mp3Path) || !fs.existsSync(coverPath)) return;
   const tempPath = mp3Path.replace(/\.mp3$/, `_cover_${Date.now()}.mp3`);
   try {
@@ -367,15 +403,15 @@ export function embedCoverToMp3(mp3Path: string, coverPath: string, title?: stri
     }
     args.push(tempPath);
 
-    execFileSync(FFMPEG_PATH, args, { stdio: ['ignore', 'ignore', 'ignore'] });
-    if (fs.existsSync(tempPath) && fs.statSync(tempPath).size > 0) {
-      fs.copyFileSync(tempPath, mp3Path);
-      try { fs.unlinkSync(tempPath); } catch {}
+    await execFileAsync(FFMPEG_PATH, args);
+    if (fs.existsSync(tempPath) && (await fs.promises.stat(tempPath)).size > 0) {
+      await fs.promises.copyFile(tempPath, mp3Path);
+      await fs.promises.unlink(tempPath).catch(() => {});
     }
   } catch (err) {
     console.warn('[embedCoverToMp3] failed:', err);
     if (fs.existsSync(tempPath)) {
-      try { fs.unlinkSync(tempPath); } catch {}
+      await fs.promises.unlink(tempPath).catch(() => {});
     }
   }
 }

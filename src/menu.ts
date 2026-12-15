@@ -4,6 +4,8 @@ import { getUserLang, getText } from './i18n';
 import { getDownloaderVersionInfo } from './engine';
 import { getAllApps } from './apps';
 
+const pkg = require('../package.json');
+
 export interface UserSettings {
   format?: 'mp3' | 'm4a' | 'flac' | 'wav' | 'aac';
   quality?: string;
@@ -85,7 +87,6 @@ export async function showMainMenu(ctx: Context, isEdit = false) {
   const settings = await getUserSettings(userId);
   const versions = getDownloaderVersionInfo();
 
-  const pkg = require('../package.json');
   const pkgVersion = pkg.version || '1.5.0';
   const fmt = (settings.format || 'mp3').toUpperCase();
   const vQ = settings.video_quality || '720';
@@ -367,7 +368,6 @@ export async function getInfoText(userId: bigint | number): Promise<string> {
   const loadedModules = getAllApps().map(app => app.name).join(', ');
 
   const versions = getDownloaderVersionInfo();
-  const pkg = require('../package.json');
   const telegrafVer = (pkg.dependencies?.['telegraf'] || pkg.devDependencies?.['telegraf'])?.replace(/[\^~]/g, '') || 'unknown';
   const prismaVer = (pkg.dependencies?.['prisma'] || pkg.devDependencies?.['prisma'] || pkg.dependencies?.['@prisma/client'] || pkg.devDependencies?.['@prisma/client'])?.replace(/[\^~]/g, '') || 'unknown';
 
