@@ -58,7 +58,16 @@ Extensible platform extractors (TikTok, Instagram, Twitter/X, Spotify, Yandex, e
 
    # Multi-Bot Mode (optional)
    MULTIPLE_TOKENS="true"
-   TOKENS="token1,token2,token3"
+   BOT_TOKEN_1="token1"
+   BOT_TOKEN_2="token2"
+
+   # Archive Media Channel / Group (for caching file_ids & cross-bot sharing)
+   CHANNEL_ID="-1001234567890"
+   # Additional chat/channel IDs to ignore (comma-separated; CHANNEL_ID is ignored automatically)
+   BLOCKED_CHAT_IDS=""
+
+   # Default Bot Username (used in "via" links if botInfo is unavailable)
+   BOT_USERNAME="krupezbot"
 
    # Database URL (SQLite)
    DATABASE_URL="file:./dev.db"

@@ -92,6 +92,13 @@ for (let i = 0; i < bots.length; i++) {
   };
 }
 
+const blockedChatIds = new Set<string>(
+  [
+    ...(process.env.BLOCKED_CHAT_IDS || '').split(',').map(s => s.trim()).filter(Boolean),
+    ...(process.env.CHANNEL_ID ? [process.env.CHANNEL_ID.trim()] : [])
+  ]
+);
+
 for (const b of bots) {
   const botIdx = bots.indexOf(b);
 
@@ -101,12 +108,10 @@ for (const b of bots) {
     return next();
   });
 
-  const BLOCKED_CHAT_IDS = ['-1004455844876', -1004455844876];
-
   /* Blocked Chats Middleware */
   b.use(async (ctx, next) => {
     const chatId = ctx.chat?.id;
-    if (chatId && (BLOCKED_CHAT_IDS.includes(chatId as any) || BLOCKED_CHAT_IDS.includes(String(chatId)))) {
+    if (chatId && blockedChatIds.has(String(chatId))) {
       console.log(`[BOT #${botIdx} BLOCKED] Update ignored for blocked channel/chat: ${chatId}`);
       return;
     }
