@@ -1,17 +1,25 @@
 <p align="center">
-  <img src="assets/krupez-vector.svg" width="140" alt="Krupez Bot Logo" />
+  <a href="https://github.com/cfuser0x11/krupez-bot">
+    <img src="assets/krupez-vector.svg" width="300" alt="Krupez Bot" />
+  </a>
 </p>
 
-# Krupez Bot
+<h1 align="center">Krupez Bot</h1>
 
-[![CI](https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/Node.js-20%E2%80%9323-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+<p align="center">
+  A high-speed, multi-instance Telegram bot daemon for downloading videos, audio tracks, photos, and media albums from YouTube, TikTok, Instagram, Twitter/X, Spotify, Yandex Music, VK, Reddit, Pinterest, and 15+ other platforms.
+</p>
 
-A high-speed, multi-instance Telegram bot daemon for downloading videos, audio tracks, photos, and media albums from YouTube, TikTok, Instagram, Twitter/X, Spotify, Yandex Music, VK, Reddit, Pinterest, and 15+ other platforms.
+<p align="center">
+  <a href="https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml"><img src="https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-20%E2%80%9323-339933?logo=node.js&logoColor=white" alt="Node.js" /></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.5-3178C6?logo=typescript&logoColor=white" alt="TypeScript" /></a>
+</p>
 
-Built with **Node.js**, **TypeScript**, **Telegraf**, **Prisma ORM (SQLite)**, **yt-dlp**, and **FFmpeg**.
+<p align="center">
+  Built with <b>Node.js</b>, <b>TypeScript</b>, <b>Telegraf</b>, <b>Prisma ORM (SQLite)</b>, <b>yt-dlp</b>, and <b>FFmpeg</b>.
+</p>
 
 ---
 
