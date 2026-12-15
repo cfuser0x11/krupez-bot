@@ -17,10 +17,6 @@
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.5-3178C6?logo=typescript&logoColor=white" alt="TypeScript" /></a>
 </p>
 
-<p align="center">
-  Built with <b>Node.js</b>, <b>TypeScript</b>, <b>Telegraf</b>, <b>Prisma ORM (SQLite)</b>, <b>yt-dlp</b>, and <b>FFmpeg</b>.
-</p>
-
 ---
 
 ## Table of Contents
