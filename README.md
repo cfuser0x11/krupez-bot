@@ -1,154 +1,184 @@
 # Krupez Bot (`krupez-bot`)
 
 [![CI](https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/cfuser0x11/krupez-bot/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-20%E2%80%9323-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 
-**Krupez Bot** is a high-speed, multi-instance Telegram bot daemon designed for downloading videos, audio tracks, photos, and media slideshows from YouTube, TikTok, Instagram, Twitter/X, Spotify, Yandex Music, VK, and 20+ other platforms.
+A high-speed, multi-instance Telegram bot daemon for downloading videos, audio tracks, photos, and media albums from YouTube, TikTok, Instagram, Twitter/X, Spotify, Yandex Music, VK, Reddit, Pinterest, and 15+ other platforms.
 
-Built with **Node.js**, **TypeScript**, **Telegraf**, **Prisma ORM** (SQLite), **yt-dlp**, and **FFmpeg**.
+Built with **Node.js**, **TypeScript**, **Telegraf**, **Prisma ORM (SQLite)**, **yt-dlp**, and **FFmpeg**.
 
 ---
 
-## External App Modules
+## Table of Contents
 
-Extensible platform extractors (TikTok, Instagram, Twitter/X, Spotify, Yandex, etc.) are hosted in a dedicated repository:
-[krupez-modules](https://github.com/cfuser0x11/krupez-modules)
+- [Features](#features)
+- [Modular Architecture](#modular-architecture)
+- [Requirements](#requirements)
+- [Quick Start (Docker)](#quick-start-docker)
+- [Manual Installation](#manual-installation)
+- [Configuration (`.env`)](#configuration-env)
+- [Bot Commands & Inline Mode](#bot-commands--inline-mode)
+- [Logging Levels](#logging-levels)
+- [License](#license)
 
 ---
 
 ## Features
 
-- **Ultra-Fast Media Extraction**: Direct Cobalt-style API scrapers for TikTok, Instagram, Twitter/X, and YouTube for 1–3 second delivery times.
-- **Multi-Bot Architecture**: Run multiple Telegram bot instances simultaneously in a single process.
-- **Database Caching**: Prisma + SQLite caching to immediately resend cached media without re-downloading.
-- **Dual Delivery Modes**:
-  - **Direct Chat**: Interactive commands (`/d`, `/download`, `/ddd`), format choice prompts, and settings menu.
-  - **Inline Query Mode**: Type `@botusername <link>` in any chat to share media directly.
-- **Group & Channel Support**: Automatic cleanup of `/d` command messages in public groups and channels before starting downloads.
-- **ANSI Colored Logger**: Configurable `LOG_LEVEL` (`debug`, `info`, `warn`, `error`, `silent`) with real-time colored timestamps.
-- **Auto Storage Cleanup**: Automatic sweeping of temporary files (`downloads/`), sidecar thumbnails, and covers.
+- **Fast Platform Extractors:** Direct API/scraper modules for TikTok, Instagram, Twitter/X, Spotify, VK, OK.ru, Reddit, Pinterest, and more, with automatic `yt-dlp` fallback.
+- **Multi-Bot Support:** Run multiple Telegram bot tokens simultaneously inside a single process (`MULTIPLE_TOKENS=true`).
+- **Channel-Backed Caching:** Stores Telegram `file_id`s in SQLite via Prisma and shares cached media across multiple bot instances through a shared archive channel (`CHANNEL_ID`).
+- **Dual Delivery Modes:**
+  - **Direct & Group Chats:** Interactive commands (`/d`, `/ddd`, `/download`), per-platform mode selection (`video` / `audio` / `ask`), and `/settings` menu.
+  - **Inline Query Mode:** Type `@botusername <link>` in any chat to share media directly or send albums to DMs.
+- **Startup Preflight Checks:** Validates `yt-dlp`, `ffmpeg`/`ffprobe`, `CHANNEL_ID`, and Prisma/SQLite connectivity before launching bots.
+- **Automatic Size & Temp Management:** Compresses videos over 44 MB to fit Telegram's 50 MB bot limit and cleans up temporary media/thumbnail files automatically.
+- **Localization:** Built-in English (`en`), Russian (`ru`), and Cawaii (`_cwi`) UI modes.
+
+---
+
+## Modular Architecture
+
+Platform extractors live in the [`krupez-modules`](https://github.com/cfuser0x11/krupez-modules) repository, mounted as a Git submodule at `src/apps/`.
+
+At runtime, [`src/apps/index.ts`](src/apps/index.ts) dynamically scans the `apps/` directory and registers every valid module exporting `{ name, domains, download }`. Adding or removing a platform extractor does not require modifying core bot files.
 
 ---
 
 ## Requirements
 
-- **Node.js**: v18.0.0 or higher
-- **npm** / **bun**
-- **SQLite3**
-- **yt-dlp**: Placed in `bin/yt-dlp`
-- **FFmpeg**: Placed in `bin/ffmpeg` (or available in system `PATH`)
+- **Docker & Docker Compose** *(recommended)*, **or** for manual runs:
+  - **Node.js** `20`–`23` (recommended: `22`)
+  - **yt-dlp** placed at `bin/yt-dlp` (with executable permissions)
+  - **FFmpeg** & **FFprobe** (`ffmpeg-static` is bundled; `ffprobe` in `PATH` is required for video metadata & >44 MB compression)
+  - **Python 3** (runtime dependency for `yt-dlp`)
 
 ---
 
-## Installation & Setup
+## Quick Start (Docker)
 
-1. **Clone the Repository (with `krupez-modules` submodule)**:
+1. **Clone with submodules:**
    ```bash
    git clone --recursive https://github.com/cfuser0x11/krupez-bot.git
    cd krupez-bot
    ```
 
-2. **Install Dependencies**:
+2. **Create `.env`** (see [Configuration](#configuration-env)).
+
+3. **Build and start:**
    ```bash
-   npm install
+   docker compose up -d --build
    ```
 
-3. **Configure Environment Variables**:
-   Create a `.env` file in the project root:
-   ```env
-   # Single Bot Mode
-   BOT_TOKEN="123456789:ABCdefGHIjklMNOpqrsTUVwxyZ"
-
-   # Multi-Bot Mode (optional)
-   MULTIPLE_TOKENS="true"
-   BOT_TOKEN_1="token1"
-   BOT_TOKEN_2="token2"
-
-   # Archive Media Channel / Group (for caching file_ids & cross-bot sharing)
-   CHANNEL_ID="-1001234567890"
-   # Additional chat/channel IDs to ignore (comma-separated; CHANNEL_ID is ignored automatically)
-   BLOCKED_CHAT_IDS=""
-
-   # Default Bot Username (used in "via" links if botInfo is unavailable)
-   BOT_USERNAME="krupezbot"
-
-   # Database URL (SQLite)
-   DATABASE_URL="file:./dev.db"
-
-   # Default Logging Level (debug, info, warn, error, silent)
-   LOG_LEVEL="info"
+4. **Manage the container:**
+   ```bash
+   docker compose logs -f   # Follow live logs
+   docker compose down      # Stop container
    ```
 
-4. **Initialize Database**:
+SQLite data (`./prisma`) and temporary downloads (`./downloads`) are persisted via Docker volumes.
+
+---
+
+## Manual Installation
+
+1. **Clone with submodules:**
    ```bash
+   git clone --recursive https://github.com/cfuser0x11/krupez-bot.git
+   cd krupez-bot
+   ```
+
+2. **Install dependencies & initialize database:**
+   ```bash
+   npm ci
    npx prisma generate
    npx prisma db push
    ```
 
-5. **Ensure Executable Binaries**:
+3. **Ensure executable binaries (Linux/macOS):**
    ```bash
-   chmod +x bin/yt-dlp bin/ffmpeg
+   chmod +x bin/yt-dlp
+   ```
+
+4. **Build and run:**
+   ```bash
+   npm run build && npm start
+   ```
+
+   With verbose debug logging:
+   ```bash
+   npm run build && LOG_LEVEL=debug npm start
    ```
 
 ---
 
-## Running the Bot
+## Configuration (`.env`)
 
-### Docker (Recommended)
-Build and start the bot in the background with persistent SQLite storage (`./prisma`) and `downloads/` volume:
-```bash
-docker compose up -d --build
-```
-View live logs or stop the container:
-```bash
-docker compose logs -f
-docker compose down
-```
+Create a `.env` file in the project root:
 
-### Manual Launch (Foreground)
-Compile TypeScript and start the bot with live console logs:
-```bash
-npm run build && npm run start
-```
+```env
+# Primary Bot Token (required)
+BOT_TOKEN="123456789:ABCdefGHIjklMNOpqrsTUVwxyZ"
 
-### Running with Debug Logging
-Enable detailed step-by-step diagnostic logs (requests, API payloads, execution steps):
-```bash
-npm run build && LOG_LEVEL=debug npm start
+# Multi-Bot Mode (optional)
+MULTIPLE_TOKENS="false"
+# BOT_TOKEN_1="token1"
+# BOT_TOKEN_2="token2"
+
+# Archive Media Channel / Group (for caching file_ids & cross-bot sharing)
+CHANNEL_ID="-1001234567890"
+
+# Additional chat/channel IDs to ignore (comma-separated; CHANNEL_ID is ignored automatically)
+BLOCKED_CHAT_IDS=""
+
+# Fallback Bot Username for "via" links
+BOT_USERNAME="krupezbot"
+
+# Logging level: debug | info | warn | error | silent
+LOG_LEVEL="info"
 ```
 
 ---
 
-## Bot Usage & Commands
+## Bot Commands & Inline Mode
 
-| Command | Description |
-| :--- | :--- |
-| `/download <url>` or `/d <url>` | Download video or audio from the provided media link |
-| `/ddd <url>` | Force video download mode regardless of user defaults |
-| `/settings` | Open interactive settings menu (audio quality, preferred platform modes) |
-| `/info` | Display bot statistics, uptime, and database metrics |
+| Command | Scope | Description |
+| :--- | :--- | :--- |
+| `/start` | Private | Initialize user profile and show welcome message |
+| `/menu`, `/settings` | Private | Open interactive settings (language, platform modes, audio/video quality, system toggles) |
+| `/download <url>` | All chats | Download media using the user's configured platform mode |
+| `/d <url>` | All chats | Force **audio** download mode |
+| `/ddd <url>` | All chats | Force **video** download mode |
+| `/info` | All chats | Display `yt-dlp`, `ffmpeg`, `telegraf`, `prisma` versions and loaded modules |
+| `/clear` | Private | Delete recent messages in the private chat |
 
-### Inline Query Mode
-Type the bot username followed by any link in any chat:
+> [!NOTE]
+> In groups and channels, `/d`, `/ddd`, and `/download` command messages are automatically deleted after processing. In private chats, simply pasting a link starts the download.
+
+### Inline Mode
+
+Type the bot username followed by a supported link in any chat:
+
 ```text
 @krupezbot https://tiktok.com/...
 ```
 
 ---
 
-## Logging Levels (`LOG_LEVEL`)
+## Logging Levels
 
-Set `LOG_LEVEL` in your `.env` or pass it inline on launch:
-
-| Level | Description |
+| Level | Output |
 | :--- | :--- |
-| `debug` | Extremely verbose. Logs all API payloads, `yt-dlp` stdout/stderr, cache checks, and execution steps. |
-| `info` *(default)* | Standard operational logs (bot startup, file operations, warnings, errors). |
-| `warn` | Displays warnings and errors only. |
-| `error` | Displays critical failure errors only. |
-| `silent` | Disables all console output. |
+| `debug` | All Telegram updates, outbound API payloads, `yt-dlp` stdout/stderr, cache checks, and execution steps |
+| `info` *(default)* | Startup preflight checks, bot readiness, warnings, and errors |
+| `warn` | Warnings and errors only |
+| `error` | Critical errors only |
+| `silent` | Disables console output |
 
 ---
 
 ## License
 
-Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for more details.
+Distributed under the **MIT License**. See [LICENSE](LICENSE) for details.
