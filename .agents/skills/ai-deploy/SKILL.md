@@ -29,7 +29,16 @@ git submodule update --init --recursive
 
 ## 3. Configure `.env`
 
-Ensure `.env` exists in the project root (never commit `.env` to Git):
+Check whether the user already provided the required credentials/IDs (in their message or via an existing `.env` / uploaded config file).
+
+**If any required values are missing, STOP and ask the user before creating `.env` or starting the bot:**
+1. **`BOT_TOKEN`** *(required)* — primary Telegram bot token from `@BotFather`.
+2. **Multi-bot mode (`MULTIPLE_TOKENS`)** — whether to run additional bots (`BOT_TOKEN_1`, `BOT_TOKEN_2`, ...).
+3. **`CHANNEL_ID`** — archive channel/group ID (e.g. `-100...`) for cross-bot `file_id` caching (auto-ignored in updates). Ask if they want caching enabled or direct-send only.
+4. **`BLOCKED_CHAT_IDS`** *(optional)* — any extra chat/channel IDs to ignore (comma-separated).
+5. **`BOT_USERNAME`** *(optional)* — fallback username for `via` links (defaults to `krupezbot`).
+
+Once provided, write `.env` in the project root (never commit `.env` to Git):
 
 ```env
 BOT_TOKEN="<telegram_bot_token>"
